@@ -1,40 +1,35 @@
-# RiseAI — Gemini Live Night-to-Morning Voice Companion (Android)
+# RiseAI — Gemini Live Voice Alarm, Planner & Phone Agent (Android)
 
-**RiseAI** is a native Android (Kotlin + Jetpack Compose) bedtime companion, wake-up alarm, and morning planner powered by the **Gemini Live API** (`BidiGenerateContent` real-time voice WebSocket).
+**RiseAI** is a native Android (Kotlin + Jetpack Compose) bedtime companion, anti-ignorance wake-up alarm, morning day planner, and hands-free phone controller powered by the **Gemini Live API** (`BidiGenerateContent` real-time voice WebSocket).
 
-## The Night-to-Morning Loop
+## Core Capabilities
 
 1. **Night Check-In (Before Sleep)**
    - Tap **Start Night Talk & Set Alarm** on the home screen.
    - RiseAI talks with you naturally, asks what time to wake you up tomorrow morning, and arms your exact phone alarm (`set_morning_alarm`).
-   - It asks what you plan to accomplish tomorrow and saves your commitments (`save_tomorrow_commitment`) before wishing you goodnight (`finish_night_checkin`).
+   - Saves your commitments for tomorrow (`save_tomorrow_commitment`) before wishing you goodnight (`finish_night_checkin`).
 
-2. **Background & Lock-Screen Wake-Up**
-   - Uses `AlarmManager.setAlarmClock(...)` so alarms fire on time even when your screen is locked or Doze mode is active, and reschedules after reboot (`BootReceiver`).
-   - Launches `WakeUpForegroundService` (`microphone|mediaPlayback`) and wakes the screen over the lock screen via `WakeUpActivity` + Full-Screen Intent.
+2. **Anti-Ignorance Lock-Screen Wake-Up + Yesterday's Memory**
+   - Uses `AlarmManager.setAlarmClock(...)` and `WakeUpForegroundService` (`microphone|mediaPlayback`) + `WakeUpActivity` over the lock screen.
+   - Plays an escalating `USAGE_ALARM` ringtone and nudges you until you verbally confirm you are awake (`confirm_user_awake`).
+   - Reminds you of what you promised the night before (*"Yesterday night you told me you wanted to..."*), then talks with you to refine your **Today's Plan** checklist (`save_daily_plan_item`).
 
-3. **Anti-Ignorance Wake-Up + Yesterday's Memory**
-   - Plays an escalating `USAGE_ALARM` ringtone + vibration and ducks briefly while Gemini calls out to wake you up.
-   - If you stay quiet or ignore it, an escalation watchdog ramps up the alarm volume and nudges Gemini until you verbally confirm you are awake (`confirm_user_awake`).
-   - Reminds you of what you told it the night before (*"Yesterday night you told me you wanted to..."*), then chats naturally with you to refine and save your **Today's Plan** checklist (`save_daily_plan_item`).
-   - Includes an offline math-challenge fallback if there is no internet or API key when the alarm fires.
+3. **Hands-Free Phone Control (App Launcher + Accessibility Agent)**
+   - Tap **Start Voice Phone Control** (or give commands right after waking up in the morning).
+   - Opens any installed app (`open_app`), searches the web (`open_url_or_search`), opens the dialer (`dial_number`), toggles flashlight (`set_flashlight`), adjusts volume (`set_media_volume`), or starts timers (`start_timer`).
+   - Uses `PhoneControlAccessibilityService` to read visible UI elements (`read_current_screen`), tap (`tap_ui_element` / `tap_coordinates`), type (`type_text`), scroll (`scroll_screen`), and press `Back` / `Home` / `Recents` (`system_navigation`) while showing a draggable **Floating Pill Overlay** (`FloatingAssistantOverlay`) over other apps.
 
-## How to Build & Install on Your Phone
+## Vivo & Android 13+ Accessibility Setup
 
-> Note: This PC currently has Node.js installed, while Android Studio / JDK / Android SDK are not yet installed on `PATH`. To build the APK and install it on your Android phone:
+Because **RiseAI** uses an Accessibility Service for cross-app control on a sideloaded APK:
+1. Open phone **Settings -> Apps -> See all apps -> RiseAI**.
+2. Tap the **⋮** menu (top-right) -> **Allow restricted settings** (enter your lock PIN).
+3. Go to **Settings -> Accessibility -> Installed apps -> RiseAI Phone Control** -> turn **ON**.
+4. Also enable **Display over other apps** for the floating Mute/Stop pill.
 
-1. Install **Android Studio** (includes JDK + Android SDK + Gradle): https://developer.android.com/studio
-2. Open Android Studio -> **Open** -> select `c:\Users\Dell\Desktop\wake up!`.
-3. Wait for Gradle Sync to download dependencies (`compileSdk 35`, `minSdk 26`).
-4. Connect your Android phone via USB (with **USB Debugging** enabled in Developer Options) and click **Run** (▶), or choose **Build -> Build Bundle(s) / APK(s) -> Build APK(s)** to copy the APK to your phone.
+## Build & Install
 
-## First-Time App Setup on Your Phone
-
-1. Open **Settings** tab -> paste your Gemini API key from [Google AI Studio](https://aistudio.google.com/) -> tap **Save & Verify Key**.
-2. On the **Alarms** tab, resolve any items in the **Required for reliable lock-screen wake-up** card:
-   - Microphone permission
-   - Notifications permission
-   - Exact Alarms permission
-   - Full-Screen Intent permission (lets the wake-up screen appear over your lock screen)
-   - Unrestricted Battery (prevents OEM background killing overnight)
-3. Tap **Start Night Talk & Set Alarm** before bed, or **Test** to try the morning wake-up right away.
+1. Open `c:\Users\Dell\Desktop\wake up!` in **Android Studio**.
+2. Wait for Gradle Sync (`compileSdk 35`, `minSdk 26`).
+3. Connect your Android phone with **USB Debugging** enabled and click **Run (▶)**, or **Build -> Build APK(s)**.
+4. Open the **Settings** tab in **RiseAI**, paste your Google AI Studio Gemini API key, and tap **Save & Verify Key**.

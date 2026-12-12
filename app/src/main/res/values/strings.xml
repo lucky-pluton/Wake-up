@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">RiseAI</string>
+    <string name="accessibility_service_description">Allows RiseAI to read visible screen elements and perform taps, scrolling, and text entry when you give voice commands to control apps on your phone.</string>
 </resources>

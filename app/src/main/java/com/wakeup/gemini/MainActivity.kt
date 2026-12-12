@@ -36,6 +36,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.wakeup.gemini.agent.PhoneControlAccessibilityService
 import com.wakeup.gemini.alarm.AlarmScheduler
 import com.wakeup.gemini.data.WakeStrictness
 import com.wakeup.gemini.service.WakeUpForegroundService
@@ -77,6 +78,7 @@ private fun MainAppShell(app: WakeUpApp) {
     val dailyPlans by app.repository.dailyPlans.collectAsState()
     val lastSummary by app.repository.lastSummary.collectAsState()
     val nightReflection by app.repository.nightReflection.collectAsState()
+    val accessibilityConnected by PhoneControlAccessibilityService.isConnected.collectAsState()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -94,7 +96,15 @@ private fun MainAppShell(app: WakeUpApp) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val readinessIssues = remember(apiKey, refreshTick) {
+    val isAccessibilityReady = remember(refreshTick, accessibilityConnected) {
+        accessibilityConnected || PhoneControlAccessibilityService.isAccessibilityEnabled(context)
+    }
+
+    val isOverlayReady = remember(refreshTick) {
+        Settings.canDrawOverlays(context)
+    }
+
+    val readinessIssues = remember(apiKey, refreshTick, isAccessibilityReady, isOverlayReady) {
         buildList {
             if (apiKey.isBlank()) {
                 add(ReadinessIssue("Gemini API key is not set", "Add Key") {
@@ -152,6 +162,22 @@ private fun MainAppShell(app: WakeUpApp) {
                         data = Uri.parse("package:${context.packageName}")
                     }
                     context.startActivity(intent)
+                })
+            }
+
+            if (!isOverlayReady) {
+                add(ReadinessIssue("Floating pill over other apps (during voice control)", "Enable") {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        Uri.parse("package:${context.packageName}")
+                    )
+                    context.startActivity(intent)
+                })
+            }
+
+            if (!isAccessibilityReady) {
+                add(ReadinessIssue("Accessibility service (to tap, scroll & type in other apps)", "Enable") {
+                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                 })
             }
         }
@@ -218,6 +244,8 @@ private fun MainAppShell(app: WakeUpApp) {
                     readinessIssues = readinessIssues,
                     nextAlarmSummary = nextAlarmSummary,
                     nightReflection = nightReflection,
+                    isAccessibilityReady = isAccessibilityReady,
+                    isOverlayReady = isOverlayReady,
                     onSaveAlarm = { updated ->
                         app.repository.upsertAlarm(updated)
                         app.alarmScheduler.schedule(updated)
@@ -230,6 +258,12 @@ private fun MainAppShell(app: WakeUpApp) {
                         launchVoiceSession(
                             WakeUpForegroundService.ACTION_START_NIGHT_CHECKIN,
                             "Bedtime Check-In"
+                        )
+                    },
+                    onStartPhoneAssistant = {
+                        launchVoiceSession(
+                            WakeUpForegroundService.ACTION_START_ASSISTANT,
+                            "Hands-Free Phone Control"
                         )
                     },
                     onTestMorningSession = {

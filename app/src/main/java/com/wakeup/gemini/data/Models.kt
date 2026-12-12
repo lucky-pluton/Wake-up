@@ -51,7 +51,8 @@ data class AppSettings(
 enum class SessionMode {
     MORNING_WAKEUP,
     MORNING_PRACTICE,
-    NIGHT_CHECKIN
+    NIGHT_CHECKIN,
+    PHONE_ASSISTANT
 }
 
 enum class WakePhase {
@@ -60,6 +61,7 @@ enum class WakePhase {
     NIGHT_COMPLETED,
     RINGING_AND_CALLING,
     PLANNING_DAY,
+    ASSISTANT_ACTIVE,
     COMPLETED,
     OFFLINE_FALLBACK
 }
