@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wakeup.gemini.data.AlarmConfig
+import com.wakeup.gemini.data.NightReflection
 import com.wakeup.gemini.data.WakeStrictness
 import com.wakeup.gemini.ui.theme.CalmTeal
 import com.wakeup.gemini.ui.theme.MidnightBg
@@ -82,8 +84,10 @@ fun HomeScreen(
     alarms: List<AlarmConfig>,
     readinessIssues: List<ReadinessIssue>,
     nextAlarmSummary: String?,
+    nightReflection: NightReflection?,
     onSaveAlarm: (AlarmConfig) -> Unit,
     onDeleteAlarm: (String) -> Unit,
+    onStartNightCheckIn: () -> Unit,
     onTestMorningSession: () -> Unit
 ) {
     var editingAlarm by remember { mutableStateOf<AlarmConfig?>(null) }
@@ -177,6 +181,76 @@ fun HomeScreen(
                 }
             }
 
+            // Night Check-In Card (Talk Before Sleep -> Sets Alarm & Reminds Tomorrow)
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF211B45)),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Default.NightsStay,
+                                    contentDescription = null,
+                                    tint = Color(0xFFA78BFA),
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "Talk Before Sleep",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                    Text(
+                                        text = "Tell RiseAI what time to wake you & what you'll do tomorrow—it'll remind you in the morning.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+
+                        if (nightReflection != null) {
+                            Text(
+                                text = "Last bedtime plan (${nightReflection.wakeTimeDisplay}): ${nightReflection.summary}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFC4B5FD)
+                            )
+                        }
+
+                        Button(
+                            onClick = onStartNightCheckIn,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFA78BFA)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.NightsStay, contentDescription = null, tint = MidnightBg)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "Start Night Talk & Set Alarm",
+                                color = MidnightBg,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
@@ -191,13 +265,13 @@ fun HomeScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Try Voice Wake-Up Now",
+                                text = "Try Morning Wake-Up Now",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White
                             )
                             Text(
-                                text = "Test saying \"Yeah, I have woken up\" and chatting about your day.",
+                                text = "Test waking up, hearing yesterday's reminders, and planning today.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )

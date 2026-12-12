@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -57,8 +58,12 @@ fun TodayPlanScreen(
     onClearToday: () -> Unit
 ) {
     val todayIso = remember { LocalDate.now().toString() }
+    val tomorrowIso = remember { LocalDate.now().plusDays(1).toString() }
     val todayPlans = remember(allPlans, todayIso) {
         allPlans.filter { it.dateIso == todayIso }
+    }
+    val tomorrowPlans = remember(allPlans, tomorrowIso) {
+        allPlans.filter { it.dateIso == tomorrowIso }
     }
     var newTask by remember { mutableStateOf("") }
 
@@ -168,7 +173,7 @@ fun TodayPlanScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "When your alarm rings and you talk with RiseAI about your day, your tasks & priorities appear here automatically.",
+                            text = "Talk with RiseAI at night before sleeping or in the morning when you wake up—your commitments & daily plan appear here automatically.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -177,51 +182,84 @@ fun TodayPlanScreen(
             }
         } else {
             items(todayPlans, key = { it.id }) { item ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = SurfaceCard),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Checkbox(
-                            checked = item.completed,
-                            onCheckedChange = { onToggleCompleted(item.id) },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = CalmTeal,
-                                checkmarkColor = MidnightBg
-                            )
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = item.title,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = if (item.completed) TextSecondary else Color.White,
-                                textDecoration = if (item.completed) TextDecoration.LineThrough else null
-                            )
-                            val meta = listOfNotNull(
-                                item.timeHint,
-                                if (item.priority == "high") "High priority" else null
-                            ).joinToString(" • ")
-                            if (meta.isNotBlank()) {
-                                Text(
-                                    text = meta,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = SunriseAmber
-                                )
-                            }
-                        }
-                        IconButton(onClick = { onDelete(item.id) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = TextSecondary)
-                        }
-                    }
+                PlanItemCard(item = item, onToggleCompleted = onToggleCompleted, onDelete = onDelete)
+            }
+        }
+
+        if (tomorrowPlans.isNotEmpty()) {
+            item {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.NightsStay,
+                        contentDescription = null,
+                        tint = Color(0xFFA78BFA),
+                        modifier = Modifier.padding(end = 6.dp)
+                    )
+                    Text(
+                        text = "Tomorrow's Commitments ($tomorrowIso)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFC4B5FD),
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
+            }
+            items(tomorrowPlans, key = { it.id }) { item ->
+                PlanItemCard(item = item, onToggleCompleted = onToggleCompleted, onDelete = onDelete)
             }
         }
 
         item { Spacer(modifier = Modifier.height(24.dp)) }
+    }
+}
+
+@Composable
+private fun PlanItemCard(
+    item: DailyPlanItem,
+    onToggleCompleted: (String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Checkbox(
+                checked = item.completed,
+                onCheckedChange = { onToggleCompleted(item.id) },
+                colors = CheckboxDefaults.colors(
+                    checkedColor = CalmTeal,
+                    checkmarkColor = MidnightBg
+                )
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = item.title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (item.completed) TextSecondary else Color.White,
+                    textDecoration = if (item.completed) TextDecoration.LineThrough else null
+                )
+                val meta = listOfNotNull(
+                    if (item.promisedLastNight) "Promised last night" else null,
+                    item.timeHint,
+                    if (item.priority == "high") "High priority" else null
+                ).joinToString(" • ")
+                if (meta.isNotBlank()) {
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (item.promisedLastNight) Color(0xFFA78BFA) else SunriseAmber
+                    )
+                }
+            }
+            IconButton(onClick = { onDelete(item.id) }) {
+                Icon(Icons.Default.Delete, contentDescription = "Delete", tint = TextSecondary)
+            }
+        }
     }
 }

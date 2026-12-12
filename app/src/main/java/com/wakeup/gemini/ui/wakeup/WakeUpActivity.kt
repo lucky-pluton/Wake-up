@@ -31,9 +31,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -90,6 +92,9 @@ import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 import kotlin.random.Random
+
+private val NightLavender = Color(0xFFA78BFA)
+private val NightIndigoBg = Color(0xFF1A143B)
 
 class WakeUpActivity : ComponentActivity() {
 
@@ -166,13 +171,19 @@ private fun WakeUpScreen(
     val micLevel by WakeUpSessionState.micLevel.collectAsState()
     val speakerLevel by WakeUpSessionState.speakerLevel.collectAsState()
     val escalationCount by WakeUpSessionState.escalationCount.collectAsState()
+    val scheduledNightAlarm by WakeUpSessionState.scheduledNightAlarmText.collectAsState()
+    val nightTargetDateIso by WakeUpSessionState.nightTargetDateIso.collectAsState()
     val errorMsg by WakeUpSessionState.errorMessage.collectAsState()
     val transcripts by WakeUpSessionState.transcripts.collectAsState()
     val plans by app.repository.dailyPlans.collectAsState()
 
-    val todayPlans = remember(plans) {
-        val today = LocalDate.now().toString()
-        plans.filter { it.dateIso == today }
+    val isNightMode = phase == WakePhase.NIGHT_TALKING || phase == WakePhase.NIGHT_COMPLETED
+
+    val activeDateIso = remember(isNightMode, nightTargetDateIso) {
+        if (isNightMode) nightTargetDateIso else LocalDate.now().toString()
+    }
+    val relevantPlans = remember(plans, activeDateIso) {
+        plans.filter { it.dateIso == activeDateIso }
     }
 
     // Prevent accidental back-press dismissal while alarm is actively waking the user
@@ -195,6 +206,7 @@ private fun WakeUpScreen(
         targetValue = when (phase) {
             WakePhase.RINGING_AND_CALLING, WakePhase.OFFLINE_FALLBACK -> Color(0xFF2D1215)
             WakePhase.PLANNING_DAY -> Color(0xFF14284B)
+            WakePhase.NIGHT_TALKING, WakePhase.NIGHT_COMPLETED -> NightIndigoBg
             else -> MidnightBg
         },
         animationSpec = tween(700),
@@ -241,6 +253,7 @@ private fun WakeUpScreen(
                         .background(
                             when {
                                 phase == WakePhase.OFFLINE_FALLBACK -> SunriseCoral
+                                isNightMode && isConnected -> NightLavender
                                 isConnected -> CalmTeal
                                 else -> SunriseAmber
                             }
@@ -249,6 +262,8 @@ private fun WakeUpScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = when (phase) {
+                        WakePhase.NIGHT_TALKING -> "BEDTIME CHECK-IN • SET TOMORROW'S ALARM"
+                        WakePhase.NIGHT_COMPLETED -> "GOODNIGHT • READY FOR SLEEP"
                         WakePhase.RINGING_AND_CALLING ->
                             if (escalationCount > 0) "WAKE UP! (Nudge #$escalationCount)" else "WAKE UP ALARM • $alarmLabel"
                         WakePhase.PLANNING_DAY -> "MORNING COMPANION • PLANNING YOUR DAY"
@@ -277,14 +292,14 @@ private fun WakeUpScreen(
                     text = currentAmPm,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Medium,
-                    color = SunriseAmber,
+                    color = if (isNightMode) NightLavender else SunriseAmber,
                     modifier = Modifier.padding(bottom = 10.dp)
                 )
             }
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Voice Reactive Sunrise Orb
+            // Voice Reactive Orb
             Box(
                 modifier = Modifier.size(136.dp),
                 contentAlignment = Alignment.Center
@@ -297,6 +312,8 @@ private fun WakeUpScreen(
                         .background(
                             Brush.radialGradient(
                                 colors = when (phase) {
+                                    WakePhase.NIGHT_TALKING, WakePhase.NIGHT_COMPLETED ->
+                                        listOf(NightLavender.copy(alpha = 0.85f), Color(0xFF4C1D95).copy(alpha = 0.25f), Color.Transparent)
                                     WakePhase.PLANNING_DAY, WakePhase.COMPLETED ->
                                         listOf(MorningGold.copy(alpha = 0.85f), CalmTeal.copy(alpha = 0.25f), Color.Transparent)
                                     else ->
@@ -310,14 +327,20 @@ private fun WakeUpScreen(
                         .size(76.dp)
                         .clip(CircleShape)
                         .background(
-                            if (phase == WakePhase.PLANNING_DAY || phase == WakePhase.COMPLETED)
-                                CalmTeal else SunriseAmber
+                            when (phase) {
+                                WakePhase.NIGHT_TALKING, WakePhase.NIGHT_COMPLETED -> NightLavender
+                                WakePhase.PLANNING_DAY, WakePhase.COMPLETED -> CalmTeal
+                                else -> SunriseAmber
+                            }
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (phase == WakePhase.PLANNING_DAY || phase == WakePhase.COMPLETED)
-                            Icons.Default.WbSunny else Icons.Default.Mic,
+                        imageVector = when (phase) {
+                            WakePhase.NIGHT_TALKING, WakePhase.NIGHT_COMPLETED -> Icons.Default.NightsStay
+                            WakePhase.PLANNING_DAY, WakePhase.COMPLETED -> Icons.Default.WbSunny
+                            else -> Icons.Default.Mic
+                        },
                         contentDescription = null,
                         tint = MidnightBg,
                         modifier = Modifier.size(34.dp)
@@ -329,6 +352,10 @@ private fun WakeUpScreen(
 
             Text(
                 text = when (phase) {
+                    WakePhase.NIGHT_TALKING ->
+                        "Tell RiseAI what time to wake you & what you'll do tomorrow"
+                    WakePhase.NIGHT_COMPLETED ->
+                        errorMsg ?: "Alarm armed! Sleep well — RiseAI will remind you tomorrow."
                     WakePhase.RINGING_AND_CALLING ->
                         "Speak clearly: \"Yeah, I have woken up!\""
                     WakePhase.PLANNING_DAY ->
@@ -337,15 +364,47 @@ private fun WakeUpScreen(
                         "Your morning plan is saved!"
                     WakePhase.OFFLINE_FALLBACK ->
                         errorMsg ?: "Solve the quick challenge below to stop the alarm"
-                    WakePhase.IDLE -> "Alarm stopped"
+                    WakePhase.IDLE -> "Session ended"
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (phase == WakePhase.RINGING_AND_CALLING) MorningGold else TextSecondary,
+                color = when {
+                    isNightMode -> NightLavender
+                    phase == WakePhase.RINGING_AND_CALLING -> MorningGold
+                    else -> TextSecondary
+                },
                 textAlign = TextAlign.Center
             )
 
-            if (todayPlans.isNotEmpty()) {
+            if (isNightMode && scheduledNightAlarm != null) {
                 Spacer(modifier = Modifier.height(10.dp))
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = NightLavender.copy(alpha = 0.16f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Alarm,
+                            contentDescription = null,
+                            tint = NightLavender,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Morning alarm armed for $scheduledNightAlarm ($nightTargetDateIso)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            if (relevantPlans.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Card(
                     colors = CardDefaults.cardColors(containerColor = CalmTeal.copy(alpha = 0.14f)),
                     shape = RoundedCornerShape(14.dp),
@@ -362,8 +421,9 @@ private fun WakeUpScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
+                        val prefix = if (isNightMode) "Saved for tomorrow" else "Plan items"
                         Text(
-                            text = "${todayPlans.size} plan item(s) captured: ${todayPlans.last().title}",
+                            text = "$prefix (${relevantPlans.size}): ${relevantPlans.last().title}",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color.White,
                             maxLines = 1
@@ -397,7 +457,7 @@ private fun WakeUpScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(transcripts, key = { it.id }) { msg ->
-                            TranscriptBubble(msg.speaker, msg.text)
+                            TranscriptBubble(msg.speaker, msg.text, isNightMode)
                         }
                     }
                 }
@@ -434,7 +494,7 @@ private fun WakeUpScreen(
                     }
                 }
 
-                WakePhase.PLANNING_DAY -> {
+                WakePhase.PLANNING_DAY, WakePhase.NIGHT_TALKING -> {
                     var draftText by remember { mutableStateOf("") }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -446,7 +506,13 @@ private fun WakeUpScreen(
                             modifier = Modifier
                                 .size(50.dp)
                                 .clip(CircleShape)
-                                .background(if (isMuted) SunriseCoral else CalmTeal)
+                                .background(
+                                    when {
+                                        isMuted -> SunriseCoral
+                                        isNightMode -> NightLavender
+                                        else -> CalmTeal
+                                    }
+                                )
                         ) {
                             Icon(
                                 imageVector = if (isMuted) Icons.Default.MicOff else Icons.Default.Mic,
@@ -472,7 +538,7 @@ private fun WakeUpScreen(
                             modifier = Modifier
                                 .size(50.dp)
                                 .clip(CircleShape)
-                                .background(SunriseAmber)
+                                .background(if (isNightMode) NightLavender else SunriseAmber)
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Send,
@@ -488,7 +554,27 @@ private fun WakeUpScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("I'm Ready — Save & Open My Day Plan", color = Color.White)
+                        Text(
+                            text = if (isNightMode) "Goodnight — Finish & Sleep" else "I'm Ready — Save & Open My Day Plan",
+                            color = Color.White
+                        )
+                    }
+                }
+
+                WakePhase.NIGHT_COMPLETED -> {
+                    Button(
+                        onClick = onFinishAndOpenHome,
+                        colors = ButtonDefaults.buttonColors(containerColor = NightLavender),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(
+                            "Goodnight — Close & Sleep",
+                            color = MidnightBg,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
@@ -510,7 +596,6 @@ private fun WakeUpScreen(
                 }
 
                 WakePhase.OFFLINE_FALLBACK -> {
-                    // Handled inside OfflineChallengeCard
                 }
             }
         }
@@ -518,9 +603,12 @@ private fun WakeUpScreen(
 }
 
 @Composable
-private fun TranscriptBubble(speaker: Speaker, text: String) {
+private fun TranscriptBubble(speaker: Speaker, text: String, isNightMode: Boolean) {
     val isUser = speaker == Speaker.USER
     val isSystem = speaker == Speaker.SYSTEM
+    val aiLabelColor = if (isNightMode) NightLavender else SunriseAmber
+    val userLabelColor = CalmTeal
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = when {
@@ -533,7 +621,7 @@ private fun TranscriptBubble(speaker: Speaker, text: String) {
             Text(
                 text = if (isUser) "You" else "RiseAI (Gemini)",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isUser) CalmTeal else SunriseAmber
+                color = if (isUser) userLabelColor else aiLabelColor
             )
             Spacer(modifier = Modifier.height(2.dp))
         }
@@ -577,7 +665,7 @@ private fun HoldToOverrideButton(
                         val job = scope.launch {
                             val steps = 40
                             for (i in 1..steps) {
-                                delay(100L) // 4 seconds total hold
+                                delay(100L)
                                 progress = i / steps.toFloat()
                             }
                             onComplete()

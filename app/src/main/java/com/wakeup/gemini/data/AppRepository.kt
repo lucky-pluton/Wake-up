@@ -9,7 +9,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Calendar
 import java.util.UUID
 
 class AppRepository(context: Context) {
@@ -38,6 +41,9 @@ class AppRepository(context: Context) {
 
     private val _lastSummary = MutableStateFlow(prefs.getString(KEY_LAST_SUMMARY, "") ?: "")
     val lastSummary: StateFlow<String> = _lastSummary.asStateFlow()
+
+    private val _nightReflection = MutableStateFlow(loadNightReflection())
+    val nightReflection: StateFlow<NightReflection?> = _nightReflection.asStateFlow()
 
     private fun createSecretPrefs(context: Context): SharedPreferences {
         return try {
@@ -85,20 +91,31 @@ class AppRepository(context: Context) {
 
     fun getAlarm(alarmId: String): AlarmConfig? = _alarms.value.firstOrNull { it.id == alarmId }
 
-    fun addPlanItem(title: String, timeHint: String? = null, priority: String = "normal"): DailyPlanItem {
-        val today = LocalDate.now().toString()
+    fun addPlanItem(
+        title: String,
+        timeHint: String? = null,
+        priority: String = "normal",
+        dateIso: String = LocalDate.now().toString(),
+        promisedLastNight: Boolean = false,
+        note: String? = null
+    ): DailyPlanItem {
         val item = DailyPlanItem(
             id = UUID.randomUUID().toString(),
-            dateIso = today,
+            dateIso = dateIso,
             title = title.trim(),
             timeHint = timeHint?.takeIf { it.isNotBlank() }?.trim(),
             priority = priority.lowercase().ifBlank { "normal" },
-            completed = false
+            completed = false,
+            promisedLastNight = promisedLastNight,
+            note = note?.takeIf { it.isNotBlank() }?.trim()
         )
         val updated = _dailyPlans.value + item
         savePlans(updated)
         return item
     }
+
+    fun getPlansForDate(dateIso: String): List<DailyPlanItem> =
+        _dailyPlans.value.filter { it.dateIso == dateIso }
 
     fun togglePlanCompleted(itemId: String) {
         val updated = _dailyPlans.value.map {
@@ -120,6 +137,32 @@ class AppRepository(context: Context) {
         val clean = summary.trim()
         prefs.edit().putString(KEY_LAST_SUMMARY, clean).apply()
         _lastSummary.value = clean
+    }
+
+    fun saveNightReflection(reflection: NightReflection) {
+        prefs.edit().putString(KEY_NIGHT_REFLECTION, json.encodeToString(reflection)).apply()
+        _nightReflection.value = reflection
+    }
+
+    /**
+     * Resolves the calendar date on which the next morning wake-up will happen.
+     * Handles both late-evening check-ins (e.g. 10:30 PM -> tomorrow) and past-midnight check-ins (e.g. 12:30 AM -> today).
+     */
+    fun resolveUpcomingWakeDateIso(hour: Int = 7, minute: Int = 0): String {
+        val now = Calendar.getInstance()
+        val candidate = (now.clone() as Calendar).apply {
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        if (candidate.timeInMillis <= now.timeInMillis) {
+            candidate.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        return Instant.ofEpochMilli(candidate.timeInMillis)
+            .atZone(ZoneId.systemDefault())
+            .toLocalDate()
+            .toString()
     }
 
     private fun saveAlarms(list: List<AlarmConfig>) {
@@ -158,11 +201,17 @@ class AppRepository(context: Context) {
         return runCatching { json.decodeFromString<List<DailyPlanItem>>(raw) }.getOrDefault(emptyList())
     }
 
+    private fun loadNightReflection(): NightReflection? {
+        val raw = prefs.getString(KEY_NIGHT_REFLECTION, null) ?: return null
+        return runCatching { json.decodeFromString<NightReflection>(raw) }.getOrNull()
+    }
+
     companion object {
         private const val KEY_API_KEY = "gemini_api_key"
         private const val KEY_ALARMS = "alarms_json"
         private const val KEY_SETTINGS = "settings_json"
         private const val KEY_PLANS = "daily_plans_json"
         private const val KEY_LAST_SUMMARY = "last_morning_summary"
+        private const val KEY_NIGHT_REFLECTION = "night_reflection_json"
     }
 }

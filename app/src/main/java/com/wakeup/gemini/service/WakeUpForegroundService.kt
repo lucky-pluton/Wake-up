@@ -2,6 +2,7 @@ package com.wakeup.gemini.service
 
 import android.Manifest
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
@@ -15,6 +16,9 @@ import androidx.core.content.ContextCompat
 import com.wakeup.gemini.WakeUpApp
 import com.wakeup.gemini.alarm.AlarmScheduler
 import com.wakeup.gemini.audio.LiveAudioEngine
+import com.wakeup.gemini.data.AlarmConfig
+import com.wakeup.gemini.data.NightReflection
+import com.wakeup.gemini.data.SessionMode
 import com.wakeup.gemini.data.Speaker
 import com.wakeup.gemini.data.WakePhase
 import com.wakeup.gemini.data.WakeStrictness
@@ -30,9 +34,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 
@@ -49,7 +55,7 @@ class WakeUpForegroundService : Service() {
     private var watchdogJob: Job? = null
     private var levelForwardJob: Job? = null
     private var currentStrictness: WakeStrictness = WakeStrictness.PERSISTENT
-    private var isPracticeMode: Boolean = false
+    private var currentMode: SessionMode = SessionMode.MORNING_WAKEUP
 
     override fun onCreate() {
         super.onCreate()
@@ -61,9 +67,18 @@ class WakeUpForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START_WAKEUP, ACTION_START_PRACTICE -> {
-                isPracticeMode = intent.action == ACTION_START_PRACTICE
-                val label = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: "Morning Wake-Up"
+            ACTION_START_WAKEUP, ACTION_START_PRACTICE, ACTION_START_NIGHT_CHECKIN -> {
+                currentMode = when (intent.action) {
+                    ACTION_START_NIGHT_CHECKIN -> SessionMode.NIGHT_CHECKIN
+                    ACTION_START_PRACTICE -> SessionMode.MORNING_PRACTICE
+                    else -> SessionMode.MORNING_WAKEUP
+                }
+                val defaultLabel = if (currentMode == SessionMode.NIGHT_CHECKIN) {
+                    "Bedtime Check-In"
+                } else {
+                    "Morning Wake-Up"
+                }
+                val label = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL) ?: defaultLabel
                 val strictnessName = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_STRICTNESS)
                 currentStrictness = strictnessName?.let {
                     runCatching { WakeStrictness.valueOf(it) }.getOrNull()
@@ -99,13 +114,28 @@ class WakeUpForegroundService : Service() {
     private fun beginSession(label: String) {
         acquireWakeLock()
 
-        val initialPhase = WakePhase.RINGING_AND_CALLING
-        WakeUpSessionState.resetForNewSession(label, initialPhase)
+        val initialPhase = if (currentMode == SessionMode.NIGHT_CHECKIN) {
+            WakePhase.NIGHT_TALKING
+        } else {
+            WakePhase.RINGING_AND_CALLING
+        }
+        val defaultWakeDate = app.repository.resolveUpcomingWakeDateIso(7, 0)
+        WakeUpSessionState.resetForNewSession(label, initialPhase, defaultWakeDate)
 
-        val notification = buildNotification(
-            title = if (isPracticeMode) "RiseAI Morning Practice" else "RiseAI — Time to Wake Up!",
-            body = "Say \"Yeah, I have woken up\" to start planning your day"
-        )
+        val notification = when (currentMode) {
+            SessionMode.NIGHT_CHECKIN -> buildNotification(
+                title = "RiseAI — Bedtime Talk",
+                body = "Set tomorrow's alarm & share your plan before sleep"
+            )
+            SessionMode.MORNING_PRACTICE -> buildNotification(
+                title = "RiseAI Morning Practice",
+                body = "Say \"Yeah, I have woken up\" to start planning your day"
+            )
+            SessionMode.MORNING_WAKEUP -> buildNotification(
+                title = "RiseAI — Time to Wake Up!",
+                body = "Say \"Yeah, I have woken up\" to start planning your day"
+            )
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -119,14 +149,15 @@ class WakeUpForegroundService : Service() {
 
         launchWakeUpActivity()
 
-        // Start alarm chime immediately for real alarms (and soft chime in practice mode)
-        val initialVol = when {
-            isPracticeMode -> 0.20f
-            currentStrictness == WakeStrictness.RELENTLESS -> 0.65f
-            currentStrictness == WakeStrictness.PERSISTENT -> 0.45f
-            else -> 0.30f
+        if (currentMode != SessionMode.NIGHT_CHECKIN) {
+            val initialVol = when {
+                currentMode == SessionMode.MORNING_PRACTICE -> 0.20f
+                currentStrictness == WakeStrictness.RELENTLESS -> 0.65f
+                currentStrictness == WakeStrictness.PERSISTENT -> 0.45f
+                else -> 0.30f
+            }
+            soundController.startAlarm(initialVol)
         }
-        soundController.startAlarm(initialVol)
 
         val apiKey = app.repository.apiKey.value
         val hasMicPermission = ContextCompat.checkSelfPermission(
@@ -135,22 +166,24 @@ class WakeUpForegroundService : Service() {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (apiKey.isBlank()) {
-            WakeUpSessionState.setPhase(WakePhase.OFFLINE_FALLBACK)
-            WakeUpSessionState.setError("No Gemini API key configured. Use Settings to add your key.")
-            WakeUpSessionState.appendTranscript(
-                Speaker.SYSTEM,
-                "Offline fallback active: Gemini API key not set."
-            )
+            if (currentMode == SessionMode.NIGHT_CHECKIN) {
+                WakeUpSessionState.setError("No Gemini API key configured. Add your key in Settings.")
+                WakeUpSessionState.setPhase(WakePhase.NIGHT_COMPLETED)
+            } else {
+                WakeUpSessionState.setPhase(WakePhase.OFFLINE_FALLBACK)
+                WakeUpSessionState.setError("No Gemini API key configured. Use Settings to add your key.")
+            }
             return
         }
 
         if (!hasMicPermission) {
-            WakeUpSessionState.setPhase(WakePhase.OFFLINE_FALLBACK)
-            WakeUpSessionState.setError("Microphone permission is required for voice wake-up.")
-            WakeUpSessionState.appendTranscript(
-                Speaker.SYSTEM,
-                "Offline fallback active: Microphone permission missing."
-            )
+            if (currentMode == SessionMode.NIGHT_CHECKIN) {
+                WakeUpSessionState.setError("Microphone permission is required for voice talk.")
+                WakeUpSessionState.setPhase(WakePhase.NIGHT_COMPLETED)
+            } else {
+                WakeUpSessionState.setPhase(WakePhase.OFFLINE_FALLBACK)
+                WakeUpSessionState.setError("Microphone permission is required for voice wake-up.")
+            }
             return
         }
 
@@ -165,12 +198,27 @@ class WakeUpForegroundService : Service() {
         }
 
         val nowText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+        val todayIso = LocalDate.now().toString()
+        val promisedItems = if (currentMode != SessionMode.NIGHT_CHECKIN) {
+            app.repository.getPlansForDate(todayIso)
+        } else {
+            emptyList()
+        }
+        val reflection = if (currentMode != SessionMode.NIGHT_CHECKIN) {
+            app.repository.nightReflection.value
+        } else {
+            null
+        }
+
         geminiClient.connect(
             apiKey = apiKey,
             settings = app.repository.settings.value,
+            sessionMode = currentMode,
             strictness = currentStrictness,
             alarmLabel = label,
-            currentTimeDisplay = nowText
+            currentTimeDisplay = nowText,
+            promisedItemsForToday = promisedItems,
+            nightReflection = reflection
         )
     }
 
@@ -185,7 +233,6 @@ class WakeUpForegroundService : Service() {
         try {
             startActivity(intent)
         } catch (_: Exception) {
-            // Full-screen notification intent covers background activity launch restrictions on Android 14+
         }
     }
 
@@ -210,7 +257,7 @@ class WakeUpForegroundService : Service() {
             .setOngoing(true)
             .setAutoCancel(false)
             .setContentIntent(fullScreenPendingIntent)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
+            .setFullScreenIntent(fullScreenPendingIntent, currentMode != SessionMode.NIGHT_CHECKIN)
             .build()
     }
 
@@ -231,7 +278,6 @@ class WakeUpForegroundService : Service() {
                 count++
                 WakeUpSessionState.setEscalationCount(count)
 
-                // Briefly pulse alarm louder if ignored, then duck so user can respond
                 soundController.escalate(0.15f)
                 soundController.duckForVoice(false)
                 delay(3_500L)
@@ -249,25 +295,37 @@ class WakeUpForegroundService : Service() {
         override fun onSetupComplete() {
             serviceScope.launch {
                 WakeUpSessionState.setConnected(true)
-                WakeUpSessionState.appendTranscript(
-                    Speaker.SYSTEM,
-                    "Connected to Gemini Live — listening..."
-                )
-
-                // Let the alarm ring briefly for 2.2s, then duck and start Gemini's wake-up speech
-                delay(2_200L)
-                soundController.duckForVoice(true)
-
-                audioEngine.start { pcmChunk ->
-                    geminiClient.sendAudioChunk(pcmChunk)
-                }
-
                 val nowText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
-                geminiClient.sendRealtimeText(
-                    "Start waking me up now! It is $nowText (${WakeUpSessionState.alarmLabel.value}). Ask me to confirm I have woken up."
-                )
 
-                startEscalationWatchdog()
+                if (currentMode == SessionMode.NIGHT_CHECKIN) {
+                    WakeUpSessionState.appendTranscript(
+                        Speaker.SYSTEM,
+                        "Bedtime voice chat connected — tell RiseAI when to wake you up."
+                    )
+                    audioEngine.start { pcmChunk ->
+                        geminiClient.sendAudioChunk(pcmChunk)
+                    }
+                    geminiClient.sendRealtimeText(
+                        "The user just started their bedtime talk at $nowText. Greet them softly, ask what time they want their wake-up alarm set for tomorrow morning, and ask what they plan to do tomorrow so you can remind them when they wake up."
+                    )
+                } else {
+                    WakeUpSessionState.appendTranscript(
+                        Speaker.SYSTEM,
+                        "Connected to Gemini Live — listening..."
+                    )
+                    delay(2_200L)
+                    soundController.duckForVoice(true)
+
+                    audioEngine.start { pcmChunk ->
+                        geminiClient.sendAudioChunk(pcmChunk)
+                    }
+
+                    geminiClient.sendRealtimeText(
+                        "Start waking me up now! It is $nowText (${WakeUpSessionState.alarmLabel.value}). Ask me to confirm I have woken up."
+                    )
+
+                    startEscalationWatchdog()
+                }
             }
         }
 
@@ -288,11 +346,102 @@ class WakeUpForegroundService : Service() {
         }
 
         override fun onTurnComplete() {
-            // Turn finished cleanly
         }
 
         override fun onToolCall(name: String, id: String, args: JsonObject): JsonObject {
             return when (name) {
+                "set_morning_alarm" -> {
+                    val hour = (args["hour"]?.jsonPrimitive?.intOrNull ?: 7).coerceIn(0, 23)
+                    val minute = (args["minute"]?.jsonPrimitive?.intOrNull ?: 0).coerceIn(0, 59)
+                    val label = args["label"]?.jsonPrimitive?.content ?: "Morning Wake-Up"
+                    val strictnessArg = args["strictness"]?.jsonPrimitive?.content
+                    val strictness = strictnessArg?.let {
+                        runCatching { WakeStrictness.valueOf(it.uppercase()) }.getOrNull()
+                    } ?: WakeStrictness.PERSISTENT
+
+                    val targetDateIso = app.repository.resolveUpcomingWakeDateIso(hour, minute)
+                    val alarm = AlarmConfig(
+                        id = NIGHT_ALARM_ID,
+                        hour = hour,
+                        minute = minute,
+                        enabled = true,
+                        label = label,
+                        daysOfWeek = emptySet(),
+                        strictness = strictness
+                    )
+                    app.repository.upsertAlarm(alarm)
+                    app.alarmScheduler.schedule(alarm)
+
+                    val h12 = if (hour == 0) 12 else if (hour > 12) hour - 12 else hour
+                    val amPm = if (hour < 12) "AM" else "PM"
+                    val formattedTime = String.format(Locale.getDefault(), "%d:%02d %s", h12, minute, amPm)
+
+                    WakeUpSessionState.setNightAlarmInfo(formattedTime, targetDateIso)
+                    WakeUpSessionState.appendTranscript(
+                        Speaker.SYSTEM,
+                        "Alarm armed for $formattedTime ($targetDateIso)"
+                    )
+
+                    buildJsonObject {
+                        put("status", "alarm_set")
+                        put("wake_time", formattedTime)
+                        put("date", targetDateIso)
+                    }
+                }
+
+                "save_tomorrow_commitment" -> {
+                    val title = args["title"]?.jsonPrimitive?.content ?: "Morning goal"
+                    val timeHint = args["time_hint"]?.jsonPrimitive?.content
+                    val priority = args["priority"]?.jsonPrimitive?.content ?: "normal"
+                    val note = args["note"]?.jsonPrimitive?.content
+                    val targetDate = WakeUpSessionState.nightTargetDateIso.value
+
+                    app.repository.addPlanItem(
+                        title = title,
+                        timeHint = timeHint,
+                        priority = priority,
+                        dateIso = targetDate,
+                        promisedLastNight = true,
+                        note = note
+                    )
+                    WakeUpSessionState.appendTranscript(
+                        Speaker.SYSTEM,
+                        "Saved for tomorrow ($targetDate): $title" + (timeHint?.let { " ($it)" } ?: "")
+                    )
+                    buildJsonObject {
+                        put("status", "saved_for_morning")
+                        put("title", title)
+                        put("date", targetDate)
+                    }
+                }
+
+                "finish_night_checkin" -> {
+                    val summary = args["summary"]?.jsonPrimitive?.content ?: "Sleep well!"
+                    val wakeDisplay = args["wake_time_display"]?.jsonPrimitive?.content
+                        ?: WakeUpSessionState.scheduledNightAlarmText.value
+                        ?: "morning"
+                    val targetDate = WakeUpSessionState.nightTargetDateIso.value
+
+                    app.repository.saveNightReflection(
+                        NightReflection(
+                            targetDateIso = targetDate,
+                            summary = summary,
+                            wakeTimeDisplay = wakeDisplay
+                        )
+                    )
+                    serviceScope.launch {
+                        WakeUpSessionState.setPhase(WakePhase.NIGHT_COMPLETED)
+                        WakeUpSessionState.appendTranscript(
+                            Speaker.SYSTEM,
+                            "Goodnight! Alarm set for $wakeDisplay. Tomorrow's reminders are saved."
+                        )
+                    }
+                    buildJsonObject {
+                        put("status", "night_checkin_complete")
+                        put("wake_time", wakeDisplay)
+                    }
+                }
+
                 "confirm_user_awake" -> {
                     val phrase = args["user_phrase"]?.jsonPrimitive?.content ?: "Awake"
                     serviceScope.launch {
@@ -303,19 +452,22 @@ class WakeUpForegroundService : Service() {
                             Speaker.SYSTEM,
                             "Wake-up confirmed (\"$phrase\"). Alarm stopped — let's plan your day!"
                         )
-                        val mgr = getSystemService(android.app.NotificationManager::class.java)
+                        val mgr = getSystemService(NotificationManager::class.java)
                         mgr.notify(
                             NOTIFICATION_ID,
                             buildNotification(
                                 title = "RiseAI — Morning Planning",
-                                body = "Tell Gemini how you plan your day"
+                                body = "Reviewing your plans & talking through today"
                             )
                         )
                     }
                     buildJsonObject {
                         put("status", "alarm_stopped")
                         put("phase", "PLANNING_DAY")
-                        put("instruction", "Now warmly ask them how they slept and ask them to tell you their plans and to-dos for today.")
+                        put(
+                            "instruction",
+                            "Now remind them warmly of what they told you yesterday night (if any commitments exist), ask how they slept, and talk through their day plan."
+                        )
                     }
                 }
 
@@ -323,7 +475,13 @@ class WakeUpForegroundService : Service() {
                     val title = args["title"]?.jsonPrimitive?.content ?: "Morning task"
                     val timeHint = args["time_hint"]?.jsonPrimitive?.content
                     val priority = args["priority"]?.jsonPrimitive?.content ?: "normal"
-                    app.repository.addPlanItem(title = title, timeHint = timeHint, priority = priority)
+                    app.repository.addPlanItem(
+                        title = title,
+                        timeHint = timeHint,
+                        priority = priority,
+                        dateIso = LocalDate.now().toString(),
+                        promisedLastNight = false
+                    )
                     WakeUpSessionState.appendTranscript(
                         Speaker.SYSTEM,
                         "Added to Today's Plan: $title" + (timeHint?.let { " ($it)" } ?: "")
@@ -358,7 +516,6 @@ class WakeUpForegroundService : Service() {
                 WakeUpSessionState.setConnected(false)
                 WakeUpSessionState.setError(message)
                 if (WakeUpSessionState.phase.value == WakePhase.RINGING_AND_CALLING) {
-                    // Ensure user still wakes up even if Gemini connection drops
                     soundController.duckForVoice(false)
                     WakeUpSessionState.setPhase(WakePhase.OFFLINE_FALLBACK)
                 }
@@ -392,7 +549,7 @@ class WakeUpForegroundService : Service() {
             PowerManager.PARTIAL_WAKE_LOCK,
             "RiseAI:MorningServiceWakeLock"
         ).apply {
-            acquire(20 * 60 * 1000L) // max 20 minutes
+            acquire(20 * 60 * 1000L)
         }
     }
 
@@ -421,8 +578,10 @@ class WakeUpForegroundService : Service() {
 
     companion object {
         const val NOTIFICATION_ID = 7001
+        const val NIGHT_ALARM_ID = "night_scheduled_alarm"
         const val ACTION_START_WAKEUP = "com.wakeup.gemini.service.START_WAKEUP"
         const val ACTION_START_PRACTICE = "com.wakeup.gemini.service.START_PRACTICE"
+        const val ACTION_START_NIGHT_CHECKIN = "com.wakeup.gemini.service.START_NIGHT_CHECKIN"
         const val ACTION_TOGGLE_MUTE = "com.wakeup.gemini.service.TOGGLE_MUTE"
         const val ACTION_SEND_TEXT = "com.wakeup.gemini.service.SEND_TEXT"
         const val ACTION_FORCE_STOP = "com.wakeup.gemini.service.FORCE_STOP"

@@ -76,6 +76,7 @@ private fun MainAppShell(app: WakeUpApp) {
     val settings by app.repository.settings.collectAsState()
     val dailyPlans by app.repository.dailyPlans.collectAsState()
     val lastSummary by app.repository.lastSummary.collectAsState()
+    val nightReflection by app.repository.nightReflection.collectAsState()
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -166,6 +167,25 @@ private fun MainAppShell(app: WakeUpApp) {
         }
     }
 
+    fun launchVoiceSession(action: String, label: String) {
+        val hasMic = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasMic) {
+            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+        } else if (apiKey.isBlank()) {
+            selectedTab = 2
+        } else {
+            val intent = Intent(context, WakeUpForegroundService::class.java).apply {
+                this.action = action
+                putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, label)
+                putExtra(AlarmScheduler.EXTRA_ALARM_STRICTNESS, WakeStrictness.PERSISTENT.name)
+            }
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+
     Scaffold(
         containerColor = MidnightBg,
         bottomBar = {
@@ -197,6 +217,7 @@ private fun MainAppShell(app: WakeUpApp) {
                     alarms = alarms,
                     readinessIssues = readinessIssues,
                     nextAlarmSummary = nextAlarmSummary,
+                    nightReflection = nightReflection,
                     onSaveAlarm = { updated ->
                         app.repository.upsertAlarm(updated)
                         app.alarmScheduler.schedule(updated)
@@ -205,23 +226,17 @@ private fun MainAppShell(app: WakeUpApp) {
                         app.alarmScheduler.cancel(id)
                         app.repository.deleteAlarm(id)
                     },
+                    onStartNightCheckIn = {
+                        launchVoiceSession(
+                            WakeUpForegroundService.ACTION_START_NIGHT_CHECKIN,
+                            "Bedtime Check-In"
+                        )
+                    },
                     onTestMorningSession = {
-                        val hasMic = ContextCompat.checkSelfPermission(
-                            context,
-                            Manifest.permission.RECORD_AUDIO
-                        ) == PackageManager.PERMISSION_GRANTED
-                        if (!hasMic) {
-                            permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
-                        } else if (apiKey.isBlank()) {
-                            selectedTab = 2
-                        } else {
-                            val intent = Intent(context, WakeUpForegroundService::class.java).apply {
-                                action = WakeUpForegroundService.ACTION_START_PRACTICE
-                                putExtra(AlarmScheduler.EXTRA_ALARM_LABEL, "Morning Check-In")
-                                putExtra(AlarmScheduler.EXTRA_ALARM_STRICTNESS, WakeStrictness.PERSISTENT.name)
-                            }
-                            ContextCompat.startForegroundService(context, intent)
-                        }
+                        launchVoiceSession(
+                            WakeUpForegroundService.ACTION_START_PRACTICE,
+                            "Morning Check-In"
+                        )
                     }
                 )
 

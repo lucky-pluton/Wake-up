@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.time.LocalDate
 import java.util.UUID
 
 object WakeUpSessionState {
@@ -31,13 +32,23 @@ object WakeUpSessionState {
     private val _escalationCount = MutableStateFlow(0)
     val escalationCount: StateFlow<Int> = _escalationCount.asStateFlow()
 
+    private val _scheduledNightAlarmText = MutableStateFlow<String?>(null)
+    val scheduledNightAlarmText: StateFlow<String?> = _scheduledNightAlarmText.asStateFlow()
+
+    private val _nightTargetDateIso = MutableStateFlow(LocalDate.now().plusDays(1).toString())
+    val nightTargetDateIso: StateFlow<String> = _nightTargetDateIso.asStateFlow()
+
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     private val _transcripts = MutableStateFlow<List<TranscriptMessage>>(emptyList())
     val transcripts: StateFlow<List<TranscriptMessage>> = _transcripts.asStateFlow()
 
-    fun resetForNewSession(label: String, initialPhase: WakePhase) {
+    fun resetForNewSession(
+        label: String,
+        initialPhase: WakePhase,
+        defaultNightTargetDate: String = LocalDate.now().plusDays(1).toString()
+    ) {
         _alarmLabel.value = label
         _phase.value = initialPhase
         _isConnected.value = false
@@ -45,6 +56,8 @@ object WakeUpSessionState {
         _micLevel.value = 0f
         _speakerLevel.value = 0f
         _escalationCount.value = 0
+        _scheduledNightAlarmText.value = null
+        _nightTargetDateIso.value = defaultNightTargetDate
         _errorMessage.value = null
         _transcripts.value = emptyList()
     }
@@ -71,6 +84,11 @@ object WakeUpSessionState {
 
     fun setEscalationCount(count: Int) {
         _escalationCount.value = count
+    }
+
+    fun setNightAlarmInfo(displayText: String, targetDateIso: String) {
+        _scheduledNightAlarmText.value = displayText
+        _nightTargetDateIso.value = targetDateIso
     }
 
     fun setError(message: String?) {

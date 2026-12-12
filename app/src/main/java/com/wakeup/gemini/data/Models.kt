@@ -27,7 +27,17 @@ data class DailyPlanItem(
     val title: String,
     val timeHint: String? = null,
     val priority: String = "normal",
-    val completed: Boolean = false
+    val completed: Boolean = false,
+    val promisedLastNight: Boolean = false,
+    val note: String? = null
+)
+
+@Serializable
+data class NightReflection(
+    val targetDateIso: String,
+    val summary: String,
+    val wakeTimeDisplay: String,
+    val timestampMs: Long = System.currentTimeMillis()
 )
 
 @Serializable
@@ -38,8 +48,16 @@ data class AppSettings(
     val personaNote: String = "Warm, encouraging, slightly playful morning friend who helps me actually get out of bed and organize my day."
 )
 
+enum class SessionMode {
+    MORNING_WAKEUP,
+    MORNING_PRACTICE,
+    NIGHT_CHECKIN
+}
+
 enum class WakePhase {
     IDLE,
+    NIGHT_TALKING,
+    NIGHT_COMPLETED,
     RINGING_AND_CALLING,
     PLANNING_DAY,
     COMPLETED,
