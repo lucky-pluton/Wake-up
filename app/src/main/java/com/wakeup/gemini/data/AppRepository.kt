@@ -39,6 +39,9 @@ class AppRepository(context: Context) {
     private val _dailyPlans = MutableStateFlow(loadPlans())
     val dailyPlans: StateFlow<List<DailyPlanItem>> = _dailyPlans.asStateFlow()
 
+    private val _memories = MutableStateFlow(loadMemories())
+    val memories: StateFlow<List<UserMemoryItem>> = _memories.asStateFlow()
+
     private val _lastSummary = MutableStateFlow(prefs.getString(KEY_LAST_SUMMARY, "") ?: "")
     val lastSummary: StateFlow<String> = _lastSummary.asStateFlow()
 
@@ -133,6 +136,27 @@ class AppRepository(context: Context) {
         savePlans(_dailyPlans.value.filterNot { it.dateIso == today })
     }
 
+    fun rememberFact(fact: String, category: String = "general"): UserMemoryItem {
+        val cleanFact = fact.trim()
+        val cleanCategory = category.trim().lowercase().ifBlank { "general" }
+        val existing = _memories.value.toMutableList()
+        // Deduplicate near-identical facts
+        existing.removeAll { it.fact.equals(cleanFact, ignoreCase = true) }
+        val entry = UserMemoryItem(
+            id = UUID.randomUUID().toString(),
+            category = cleanCategory,
+            fact = cleanFact
+        )
+        existing.add(0, entry)
+        val capped = existing.take(40)
+        saveMemories(capped)
+        return entry
+    }
+
+    fun deleteMemory(memoryId: String) {
+        saveMemories(_memories.value.filterNot { it.id == memoryId })
+    }
+
     fun saveLastSummary(summary: String) {
         val clean = summary.trim()
         prefs.edit().putString(KEY_LAST_SUMMARY, clean).apply()
@@ -144,10 +168,6 @@ class AppRepository(context: Context) {
         _nightReflection.value = reflection
     }
 
-    /**
-     * Resolves the calendar date on which the next morning wake-up will happen.
-     * Handles both late-evening check-ins (e.g. 10:30 PM -> tomorrow) and past-midnight check-ins (e.g. 12:30 AM -> today).
-     */
     fun resolveUpcomingWakeDateIso(hour: Int = 7, minute: Int = 0): String {
         val now = Calendar.getInstance()
         val candidate = (now.clone() as Calendar).apply {
@@ -201,6 +221,16 @@ class AppRepository(context: Context) {
         return runCatching { json.decodeFromString<List<DailyPlanItem>>(raw) }.getOrDefault(emptyList())
     }
 
+    private fun saveMemories(list: List<UserMemoryItem>) {
+        prefs.edit().putString(KEY_MEMORIES, json.encodeToString(list)).apply()
+        _memories.value = list
+    }
+
+    private fun loadMemories(): List<UserMemoryItem> {
+        val raw = prefs.getString(KEY_MEMORIES, null) ?: return emptyList()
+        return runCatching { json.decodeFromString<List<UserMemoryItem>>(raw) }.getOrDefault(emptyList())
+    }
+
     private fun loadNightReflection(): NightReflection? {
         val raw = prefs.getString(KEY_NIGHT_REFLECTION, null) ?: return null
         return runCatching { json.decodeFromString<NightReflection>(raw) }.getOrNull()
@@ -211,6 +241,7 @@ class AppRepository(context: Context) {
         private const val KEY_ALARMS = "alarms_json"
         private const val KEY_SETTINGS = "settings_json"
         private const val KEY_PLANS = "daily_plans_json"
+        private const val KEY_MEMORIES = "user_memories_json"
         private const val KEY_LAST_SUMMARY = "last_morning_summary"
         private const val KEY_NIGHT_REFLECTION = "night_reflection_json"
     }

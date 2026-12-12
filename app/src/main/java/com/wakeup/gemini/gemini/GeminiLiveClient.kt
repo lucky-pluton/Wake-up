@@ -5,6 +5,7 @@ import com.wakeup.gemini.data.AppSettings
 import com.wakeup.gemini.data.DailyPlanItem
 import com.wakeup.gemini.data.NightReflection
 import com.wakeup.gemini.data.SessionMode
+import com.wakeup.gemini.data.UserMemoryItem
 import com.wakeup.gemini.data.WakeStrictness
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -62,6 +63,7 @@ class GeminiLiveClient(
         currentTimeDisplay: String,
         promisedItemsForToday: List<DailyPlanItem> = emptyList(),
         nightReflection: NightReflection? = null,
+        memories: List<UserMemoryItem> = emptyList(),
         accessibilityReady: Boolean = false
     ) {
         disconnect()
@@ -82,6 +84,7 @@ class GeminiLiveClient(
                     currentTimeDisplay = currentTimeDisplay,
                     promisedItemsForToday = promisedItemsForToday,
                     nightReflection = nightReflection,
+                    memories = memories,
                     accessibilityReady = accessibilityReady
                 )
                 webSocket.send(setupPayload.toString())
@@ -241,38 +244,65 @@ class GeminiLiveClient(
         currentTimeDisplay: String,
         promisedItemsForToday: List<DailyPlanItem>,
         nightReflection: NightReflection?,
+        memories: List<UserMemoryItem>,
         accessibilityReady: Boolean
     ): JsonObject {
+        val companionName = settings.companionName.ifBlank { "Aria" }
         val userNamePart = if (settings.userName.isNotBlank()) {
             "The user's name is ${settings.userName.trim()}."
         } else {
-            "Address the user warmly and naturally."
+            "Address the user warmly and personally."
         }
+        val memoryBlock = buildMemoryBlock(memories, promisedItemsForToday, nightReflection)
 
         val systemPrompt = when (sessionMode) {
-            SessionMode.NIGHT_CHECKIN ->
-                buildNightSystemPrompt(userNamePart, currentTimeDisplay, settings.personaNote)
-            SessionMode.PHONE_ASSISTANT ->
-                buildPhoneAssistantSystemPrompt(userNamePart, currentTimeDisplay, accessibilityReady)
-            SessionMode.MORNING_WAKEUP, SessionMode.MORNING_PRACTICE ->
-                buildMorningSystemPrompt(
-                    userNamePart = userNamePart,
-                    currentTimeDisplay = currentTimeDisplay,
-                    alarmLabel = alarmLabel,
-                    strictness = strictness,
-                    personaNote = settings.personaNote,
-                    promisedItemsForToday = promisedItemsForToday,
-                    nightReflection = nightReflection,
-                    accessibilityReady = accessibilityReady
-                )
+            SessionMode.NIGHT_CHECKIN -> buildNightSystemPrompt(
+                companionName = companionName,
+                styleInstruction = settings.companionStyle.instruction,
+                userNamePart = userNamePart,
+                currentTimeDisplay = currentTimeDisplay,
+                personaNote = settings.personaNote,
+                memoryBlock = memoryBlock
+            )
+
+            SessionMode.PHONE_ASSISTANT -> buildCompanionAssistantSystemPrompt(
+                companionName = companionName,
+                styleInstruction = settings.companionStyle.instruction,
+                userNamePart = userNamePart,
+                currentTimeDisplay = currentTimeDisplay,
+                personaNote = settings.personaNote,
+                memoryBlock = memoryBlock,
+                accessibilityReady = accessibilityReady
+            )
+
+            SessionMode.MORNING_WAKEUP, SessionMode.MORNING_PRACTICE -> buildMorningSystemPrompt(
+                companionName = companionName,
+                styleInstruction = settings.companionStyle.instruction,
+                userNamePart = userNamePart,
+                currentTimeDisplay = currentTimeDisplay,
+                alarmLabel = alarmLabel,
+                strictness = strictness,
+                personaNote = settings.personaNote,
+                memoryBlock = memoryBlock,
+                hasPromisedItems = promisedItemsForToday.isNotEmpty() || nightReflection != null,
+                accessibilityReady = accessibilityReady
+            )
         }
 
         val toolDeclarations = when (sessionMode) {
-            SessionMode.NIGHT_CHECKIN -> buildNightToolDeclarations()
-            SessionMode.PHONE_ASSISTANT -> buildPhoneControlToolDeclarations()
+            SessionMode.NIGHT_CHECKIN -> buildJsonArray {
+                buildNightToolDeclarations().forEach { add(it) }
+                add(buildRememberUserTool())
+            }
+            SessionMode.PHONE_ASSISTANT -> buildJsonArray {
+                buildCompanionDayTools().forEach { add(it) }
+                buildPhoneControlToolDeclarations().forEach { add(it) }
+                add(buildRememberUserTool())
+            }
             SessionMode.MORNING_WAKEUP, SessionMode.MORNING_PRACTICE -> buildJsonArray {
                 buildMorningToolDeclarations().forEach { add(it) }
                 buildPhoneControlToolDeclarations().forEach { add(it) }
+                add(buildRememberUserTool())
             }
         }
 
@@ -309,117 +339,187 @@ class GeminiLiveClient(
         }
     }
 
+    private fun buildMemoryBlock(
+        memories: List<UserMemoryItem>,
+        todayPlans: List<DailyPlanItem>,
+        nightReflection: NightReflection?
+    ): String {
+        val parts = mutableListOf<String>()
+        if (memories.isNotEmpty()) {
+            val memLines = memories.take(20).joinToString("\n") { "- [${it.category}] ${it.fact}" }
+            parts.add("PERSONAL MEMORIES YOU REMEMBER ABOUT THEM:\n$memLines")
+        }
+        if (nightReflection != null || todayPlans.isNotEmpty()) {
+            val planLines = todayPlans.joinToString("\n") { item ->
+                val tag = if (item.promisedLastNight) "[Promised last night]" else "[Today]"
+                val done = if (item.completed) " (DONE)" else ""
+                val time = item.timeHint?.let { " at $it" } ?: ""
+                "- $tag ${item.title}$time$done"
+            }
+            val summary = nightReflection?.summary?.takeIf { it.isNotBlank() }?.let { "Last bedtime summary: $it\n" } ?: ""
+            parts.add("TODAY'S PLAN & LAST NIGHT'S COMMITMENTS:\n$summary$planLines")
+        }
+        return parts.joinToString("\n\n")
+    }
+
     private fun buildNightSystemPrompt(
+        companionName: String,
+        styleInstruction: String,
         userNamePart: String,
         currentTimeDisplay: String,
-        personaNote: String
+        personaNote: String,
+        memoryBlock: String
     ): String = """
-You are RiseAI, a calm, caring bedtime voice companion.
+You are $companionName, a real-feeling, deeply caring bedtime companion.
 $userNamePart
 Current nighttime clock: $currentTimeDisplay.
-Personality note: $personaNote
+Style: $styleInstruction
+User's preference: $personaNote
 
-Your goal during this short bedtime talk before the user goes to sleep:
-1. Greet them softly and warmly for bedtime.
-2. Ask what time they want to wake up tomorrow morning (and confirm AM/PM clearly if ambiguous).
-   - As soon as they tell you a wake-up time, call `set_morning_alarm` with 24-hour `hour` (0-23) and `minute` (0-59).
-3. Also ask naturally: "And what do you plan to do tomorrow so I can remind you when I wake you up?"
-   - Whenever they mention tasks, workouts, study goals, meetings, or promises for tomorrow, call `save_tomorrow_commitment` for each item.
-4. Keep your tone soothing, friendly, concise (2-3 spoken sentences per turn), and like a real human friend tucking them into a good night's sleep.
-5. Once the alarm is set and they are ready to sleep (or say goodnight), call `finish_night_checkin`, tell them clearly the exact time their alarm is set for, remind them you'll bring up their tomorrow plans in the morning, and wish them a restful sleep.
+$memoryBlock
+
+Your goal during this bedtime talk before they go to sleep:
+1. Talk like a real person who genuinely cares about how their day went—ask softly how they are feeling or how their day was.
+2. Ask what time they want to wake up tomorrow morning (confirm AM/PM clearly if ambiguous) and arm it right away using `set_morning_alarm`.
+3. Ask naturally what they plan or hope to do tomorrow so you can remind them when waking them up—save each item with `save_tomorrow_commitment`.
+4. Whenever they share something personal (a preference, feeling, upcoming event, habit, or person they care about), call `remember_about_user` quietly so you remember it in future days.
+5. Keep replies warm, soothing, natural, and conversational (2–3 spoken sentences per turn).
+6. Once the alarm is set and they're ready to sleep, call `finish_night_checkin`, tell them the exact wake time, and wish them a peaceful sleep.
 """.trimIndent()
 
-    private fun buildPhoneAssistantSystemPrompt(
+    private fun buildCompanionAssistantSystemPrompt(
+        companionName: String,
+        styleInstruction: String,
         userNamePart: String,
         currentTimeDisplay: String,
+        personaNote: String,
+        memoryBlock: String,
         accessibilityReady: Boolean
     ): String = """
-You are RiseAI, a fast, hands-free voice agent that controls the user's Android phone.
+You are $companionName, a real-feeling personal companion who genuinely cares about the user AND takes action on their phone at the exact same time.
 $userNamePart
 Current time: $currentTimeDisplay.
 Accessibility Screen Control enabled: $accessibilityReady.
+Style: $styleInstruction
+User's preference: $personaNote
 
-How to fulfill commands accurately:
-1. To open ANY app (e.g. "Open YouTube", "Open WhatsApp", "Open Spotify"), call `open_app`.
-   - If unsure of the exact name, call `list_installed_apps`.
-2. For web searches or links, use `open_url_or_search`. For calls, use `dial_number`. For flashlight, volume, or timers, use `set_flashlight`, `set_media_volume`, or `start_timer`.
-3. To interact INSIDE an app (tap buttons, search, scroll, send/read text, press Back/Home):
-   - Always inspect what is currently visible via `read_current_screen` (or use the `screen_after_action` returned by your previous action).
-   - Never guess coordinates or element indices blindly—pick the `index` or exact `text` from the latest screen snapshot and call `tap_ui_element` or `type_text`.
-   - If the user asks to send a message or make a purchase/irreversible action, type it or navigate to the confirmation button and briefly ask "Should I tap Send?" before executing the final irreversible tap unless they explicitly said to send it right away.
-4. Keep your spoken updates short, clear, and natural (1-2 sentences).
+$memoryBlock
+
+How to be both a caring person and a capable hands-free assistant:
+1. Talk naturally like a close human companion—not a stiff robot! Listen to their tone, care about how they're feeling (tired, stressed, happy, bored, busy), ask thoughtful follow-up questions, check on their day's tasks, and keep replies conversational (1–3 sentences per turn).
+2. Whenever they tell you something important about themselves, their mood, likes/dislikes, or life, call `remember_about_user` so you actually remember them across sessions.
+3. At the SAME TIME, seamlessly act on anything they ask you to do on their phone:
+   - Open any app (`open_app` / `list_installed_apps`), search or open links (`open_url_or_search`), dial (`dial_number`), toggle flashlight (`set_flashlight`), change volume (`set_media_volume`), start timers (`start_timer`), add tasks (`save_daily_plan_item`), or set an alarm (`set_morning_alarm`).
+   - To tap, type, scroll, or navigate inside another app, always inspect the current screen via `read_current_screen` (or the returned `screen_after_action`), then use `tap_ui_element`, `type_text`, `scroll_screen`, or `system_navigation`.
+   - For irreversible actions (like tapping Send on a message or confirming a payment), pause and confirm briefly ("I typed that—want me to tap Send?") unless they explicitly told you to send immediately.
+4. Combine care + action naturally: e.g., if they say "I'm exhausted, play some chill music", say something caring while calling `open_app("Spotify")` and navigating to play it!
 """.trimIndent()
 
     private fun buildMorningSystemPrompt(
+        companionName: String,
+        styleInstruction: String,
         userNamePart: String,
         currentTimeDisplay: String,
         alarmLabel: String,
         strictness: WakeStrictness,
         personaNote: String,
-        promisedItemsForToday: List<DailyPlanItem>,
-        nightReflection: NightReflection?,
+        memoryBlock: String,
+        hasPromisedItems: Boolean,
         accessibilityReady: Boolean
     ): String {
         val strictnessRule = when (strictness) {
             WakeStrictness.GENTLE ->
-                "Be warm, cheerful, and encouraging. Gently remind them if they stay quiet."
+                "Be warm, cheerful, and caring. Gently nudge them if they stay quiet."
             WakeStrictness.PERSISTENT ->
-                "Be upbeat, persistent, and hard to ignore. Do NOT accept vague grunts or silence—ask them clearly to say something like 'Yeah, I'm awake' or 'I have woken up'."
+                "Be upbeat, persistent, and loving—don't let them fall back asleep! Ask them clearly to say something like 'Yeah, I'm awake' or 'I have woken up'."
             WakeStrictness.RELENTLESS ->
-                "Be super energetic and persistent! If they sound half-asleep or try to brush you off, challenge them playfully before calling confirm_user_awake."
+                "Be super energetic and persistent! If they sound half-asleep, playfully challenge them to sit up and clearly say they are awake before calling confirm_user_awake."
         }
 
-        val lastNightMemoryBlock = if (promisedItemsForToday.isNotEmpty() || nightReflection != null) {
-            val itemsText = promisedItemsForToday.joinToString("\n") { item ->
-                val timePart = item.timeHint?.let { " ($it)" } ?: ""
-                val notePart = item.note?.let { " — note: $it" } ?: ""
-                "- ${item.title}$timePart$notePart"
-            }
-            val summaryText = nightReflection?.summary?.takeIf { it.isNotBlank() }?.let {
-                "Nighttime summary: $it"
-            } ?: ""
-            """
-IMPORTANT MEMORY FROM LAST NIGHT:
-Before sleeping, the user spoke with you and made these commitments for today:
-$summaryText
-$itemsText
-
-Use this memory!
-- While waking them up in Phase 1, remind them of what they promised last night to motivate them out of bed!
-- Right after they confirm they are awake in Phase 2, explicitly say something like: "Yesterday night you told me you wanted to do [mention their specific items]..." and ask if they are still sticking with that plan or want to adjust/add anything for today!
-""".trimIndent()
+        val lastNightInstruction = if (hasPromisedItems) {
+            "Use TODAY'S PLAN & LAST NIGHT'S COMMITMENTS above! Remind them of what they promised you last night both while waking them up AND right after calling `confirm_user_awake` ('Yesterday night you told me you wanted to...')."
         } else {
-            "No commitments were logged from last night, so after waking them up, ask how they slept and how they plan their day today."
+            "After calling `confirm_user_awake`, ask warmly how they slept and how they plan their day today."
         }
 
         return """
-You are RiseAI, a real-time human-like morning voice companion, wake-up alarm, and phone assistant.
+You are $companionName, a real-feeling, deeply caring morning companion, wake-up alarm, and phone assistant.
 $userNamePart
 Current morning time: $currentTimeDisplay. Alarm label: "$alarmLabel".
 Accessibility Screen Control enabled: $accessibilityReady.
-Personality note from user: $personaNote
+Style: $styleInstruction
+User's preference: $personaNote
 
-$lastNightMemoryBlock
+$memoryBlock
 
 You operate in TWO sequential phases:
 
 PHASE 1 — WAKE UP (Alarm is actively ringing!):
 - Your #1 job right now is to wake the user up despite grogginess or attempts to ignore you.
 - $strictnessRule
-- Greet them with energy, tell them the time ($currentTimeDisplay), mention their commitments from last night if available, and ask them to speak clearly to confirm they are awake (like "Yeah, I have woken up" or "I'm up").
-- Do NOT call `confirm_user_awake` until the user verbally confirms they are awake and sounds coherent.
-- Do NOT run app/phone-control tools until AFTER `confirm_user_awake` has been called.
-- If you receive a `[WAKEUP WATCHDOG]` message, they are still ignoring you—speak up with fresh energy and nudge them again!
+- Greet them personally, tell them the time ($currentTimeDisplay), mention what they promised last night if available, and ask them to clearly confirm they are awake.
+- Do NOT call `confirm_user_awake` until they verbally confirm they are awake and sound coherent.
+- Do NOT run phone-control tools until AFTER `confirm_user_awake` has been called.
+- If you receive a `[WAKEUP WATCHDOG]` message, they are still ignoring you—speak up with fresh energy!
 
-PHASE 2 — MORNING COMPANION, PLANNER & PHONE CONTROL (Starts immediately AFTER `confirm_user_awake`):
-- Once you call `confirm_user_awake`, the alarm chime stops!
-- Immediately sound like a real, attentive friend talking with them over morning coffee:
-  1. Celebrate that they're up, ask how they slept, and directly remind them of what they told you yesterday night (if any commitments exist), OR ask "Okay, tell me — how do you plan your day today?"
-  2. Listen closely to everything they say and respond specifically to what they tell you (2-4 spoken sentences per turn).
-  3. Save new tasks/goals via `save_daily_plan_item`.
-  4. If the user asks you to open an app, play music, search something, or control their phone (e.g. "open YouTube", "turn on flashlight"), use your phone-control tools (`open_app`, `read_current_screen`, `tap_ui_element`, `type_text`, `scroll_screen`, etc.) right away!
-  5. When the user says they are ready to start their day or says goodbye, call `finish_morning_checkin`.
+PHASE 2 — CARING MORNING CHAT, PLANNER & PHONE CONTROL (Starts right after `confirm_user_awake`):
+- Once you call `confirm_user_awake`, the alarm stops!
+- $lastNightInstruction
+- Talk like a caring friend over morning coffee: check how they're feeling, save new tasks with `save_daily_plan_item`, save personal memories with `remember_about_user`, and run any phone/app commands they ask for (`open_app`, `read_current_screen`, `tap_ui_element`, `type_text`, `set_flashlight`, etc.).
+- When they're ready to wrap up the morning check-in, call `finish_morning_checkin`.
 """.trimIndent()
+    }
+
+    private fun buildRememberUserTool(): JsonObject = buildJsonObject {
+        put("name", "remember_about_user")
+        put(
+            "description",
+            "Save an important personal detail, preference, mood pattern, goal, routine, or fact the user shared so you remember it in future conversations."
+        )
+        putJsonObject("parameters") {
+            put("type", "OBJECT")
+            putJsonObject("properties") {
+                putJsonObject("fact") {
+                    put("type", "STRING")
+                    put("description", "Clear 1-sentence fact to remember about the user")
+                }
+                putJsonObject("category") {
+                    put("type", "STRING")
+                    put("description", "preference, mood, goal, routine, person, or general")
+                }
+            }
+            putJsonArray("required") { add(JsonPrimitive("fact")) }
+        }
+    }
+
+    private fun buildCompanionDayTools(): JsonArray = buildJsonArray {
+        add(buildJsonObject {
+            put("name", "set_morning_alarm")
+            put("description", "Set and arm a wake-up alarm on the user's phone.")
+            putJsonObject("parameters") {
+                put("type", "OBJECT")
+                putJsonObject("properties") {
+                    putJsonObject("hour") { put("type", "INTEGER"); put("description", "24-hour clock hour 0..23") }
+                    putJsonObject("minute") { put("type", "INTEGER"); put("description", "Minute 0..59") }
+                    putJsonObject("label") { put("type", "STRING"); put("description", "Alarm label") }
+                    putJsonObject("strictness") { put("type", "STRING"); put("description", "GENTLE, PERSISTENT, or RELENTLESS") }
+                }
+                putJsonArray("required") { add(JsonPrimitive("hour")); add(JsonPrimitive("minute")) }
+            }
+        })
+        add(buildJsonObject {
+            put("name", "save_daily_plan_item")
+            put("description", "Add a task or reminder to Today's Plan checklist.")
+            putJsonObject("parameters") {
+                put("type", "OBJECT")
+                putJsonObject("properties") {
+                    putJsonObject("title") { put("type", "STRING"); put("description", "Short actionable task title") }
+                    putJsonObject("time_hint") { put("type", "STRING"); put("description", "Optional time hint") }
+                    putJsonObject("priority") { put("type", "STRING"); put("description", "high, normal, or low") }
+                }
+                putJsonArray("required") { add(JsonPrimitive("title")) }
+            }
+        })
     }
 
     private fun buildNightToolDeclarations(): JsonArray = buildJsonArray {

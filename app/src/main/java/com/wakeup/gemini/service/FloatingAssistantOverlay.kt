@@ -14,8 +14,8 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Compact draggable floating pill shown over other apps while RiseAI is actively
- * controlling the phone or listening to voice commands.
+ * Compact draggable floating pill shown over other apps while your companion is actively
+ * talking with you and executing phone commands.
  */
 class FloatingAssistantOverlay(
     private val context: Context,
@@ -26,10 +26,15 @@ class FloatingAssistantOverlay(
     private var rootView: LinearLayout? = null
     private var statusTextView: TextView? = null
     private var muteButtonView: TextView? = null
+    private var activeCompanionName: String = "Aria"
 
     @SuppressLint("ClickableViewAccessibility")
-    fun show() {
-        if (rootView != null) return
+    fun show(companionName: String = "Aria") {
+        activeCompanionName = companionName.ifBlank { "Aria" }
+        if (rootView != null) {
+            statusTextView?.post { statusTextView?.text = "$activeCompanionName • Live" }
+            return
+        }
         if (!Settings.canDrawOverlays(context)) return
 
         val density = context.resources.displayMetrics.density
@@ -48,7 +53,7 @@ class FloatingAssistantOverlay(
         }
 
         val statusLabel = TextView(context).apply {
-            text = "RiseAI Live"
+            text = "$activeCompanionName • Live"
             setTextColor(Color.WHITE)
             textSize = 13f
             setPadding(0, 0, (10 * density).toInt(), 0)
@@ -137,17 +142,14 @@ class FloatingAssistantOverlay(
     }
 
     fun updateMuted(muted: Boolean) {
-        val density = context.resources.displayMetrics.density
         muteButtonView?.post {
             muteButtonView?.text = if (muted) "Unmute" else "Mute"
             muteButtonView?.background = GradientDrawable().apply {
                 setColor(Color.parseColor(if (muted) "#FFFF9F43" else "#FF2EC4B6"))
                 cornerRadius = 999f
             }
-            statusTextView?.text = if (muted) "RiseAI Muted" else "RiseAI Live"
+            statusTextView?.text = if (muted) "$activeCompanionName • Muted" else "$activeCompanionName • Live"
         }
-        // reference density to avoid unused warning if needed
-        if (density < 0f) return
     }
 
     fun hide() {

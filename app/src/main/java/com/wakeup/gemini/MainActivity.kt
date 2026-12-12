@@ -76,6 +76,7 @@ private fun MainAppShell(app: WakeUpApp) {
     val alarms by app.repository.alarms.collectAsState()
     val settings by app.repository.settings.collectAsState()
     val dailyPlans by app.repository.dailyPlans.collectAsState()
+    val memories by app.repository.memories.collectAsState()
     val lastSummary by app.repository.lastSummary.collectAsState()
     val nightReflection by app.repository.nightReflection.collectAsState()
     val accessibilityConnected by PhoneControlAccessibilityService.isConnected.collectAsState()
@@ -244,6 +245,8 @@ private fun MainAppShell(app: WakeUpApp) {
                     readinessIssues = readinessIssues,
                     nextAlarmSummary = nextAlarmSummary,
                     nightReflection = nightReflection,
+                    companionName = settings.companionName,
+                    memoryCount = memories.size,
                     isAccessibilityReady = isAccessibilityReady,
                     isOverlayReady = isOverlayReady,
                     onSaveAlarm = { updated ->
@@ -263,7 +266,7 @@ private fun MainAppShell(app: WakeUpApp) {
                     onStartPhoneAssistant = {
                         launchVoiceSession(
                             WakeUpForegroundService.ACTION_START_ASSISTANT,
-                            "Hands-Free Phone Control"
+                            settings.companionName.ifBlank { "Aria" }
                         )
                     },
                     onTestMorningSession = {
@@ -286,8 +289,10 @@ private fun MainAppShell(app: WakeUpApp) {
                 2 -> SettingsScreen(
                     currentApiKey = apiKey,
                     currentSettings = settings,
+                    memories = memories,
                     onSaveApiKey = { app.repository.saveApiKey(it) },
-                    onSaveSettings = { app.repository.updateSettings(it) }
+                    onSaveSettings = { app.repository.updateSettings(it) },
+                    onDeleteMemory = { app.repository.deleteMemory(it) }
                 )
             }
         }

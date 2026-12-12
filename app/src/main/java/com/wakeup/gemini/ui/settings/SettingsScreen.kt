@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -32,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -39,11 +42,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.wakeup.gemini.data.AppSettings
+import com.wakeup.gemini.data.CompanionStyle
+import com.wakeup.gemini.data.UserMemoryItem
 import com.wakeup.gemini.ui.theme.CalmTeal
 import com.wakeup.gemini.ui.theme.MidnightBg
 import com.wakeup.gemini.ui.theme.SunriseAmber
 import com.wakeup.gemini.ui.theme.SunriseCoral
 import com.wakeup.gemini.ui.theme.SurfaceCard
+import com.wakeup.gemini.ui.theme.SurfaceElevated
 import com.wakeup.gemini.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,8 +63,10 @@ import java.util.concurrent.TimeUnit
 fun SettingsScreen(
     currentApiKey: String,
     currentSettings: AppSettings,
+    memories: List<UserMemoryItem>,
     onSaveApiKey: (String) -> Unit,
-    onSaveSettings: (AppSettings) -> Unit
+    onSaveSettings: (AppSettings) -> Unit,
+    onDeleteMemory: (String) -> Unit
 ) {
     var apiKeyDraft by remember(currentApiKey) { mutableStateOf(currentApiKey) }
     var showKey by remember { mutableStateOf(false) }
@@ -66,6 +74,8 @@ fun SettingsScreen(
     var isTesting by remember { mutableStateOf(false) }
 
     var userName by remember(currentSettings) { mutableStateOf(currentSettings.userName) }
+    var companionName by remember(currentSettings) { mutableStateOf(currentSettings.companionName) }
+    var companionStyle by remember(currentSettings) { mutableStateOf(currentSettings.companionStyle) }
     var modelId by remember(currentSettings) { mutableStateOf(currentSettings.modelId) }
     var voiceName by remember(currentSettings) { mutableStateOf(currentSettings.voiceName) }
     var personaNote by remember(currentSettings) { mutableStateOf(currentSettings.personaNote) }
@@ -81,7 +91,7 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Text(
-            text = "Gemini Integration",
+            text = "Companion & Gemini",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = Color.White
@@ -172,7 +182,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Voice & Companion Persona",
+                    "Personal Companion Identity",
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                     fontWeight = FontWeight.SemiBold
@@ -181,10 +191,29 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = userName,
                     onValueChange = { userName = it },
-                    label = { Text("Your Name (for morning greetings)") },
+                    label = { Text("Your Name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+
+                OutlinedTextField(
+                    value = companionName,
+                    onValueChange = { companionName = it },
+                    label = { Text("Companion Name (e.g. Aria, Leo, Nova)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text("Care & Conversation Style", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompanionStyle.entries.forEach { style ->
+                        FilterChip(
+                            selected = companionStyle == style,
+                            onClick = { companionStyle = style },
+                            label = { Text(style.title) }
+                        )
+                    }
+                }
 
                 Text("Gemini Live Model", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -197,9 +226,9 @@ fun SettingsScreen(
                     }
                 }
 
-                Text("Companion Voice", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Text("Voice", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Kore", "Puck", "Aoede", "Charon", "Fenrir").forEach { v ->
+                    listOf("Aoede", "Kore", "Puck", "Charon", "Fenrir").forEach { v ->
                         FilterChip(
                             selected = voiceName == v,
                             onClick = { voiceName = v },
@@ -211,7 +240,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = personaNote,
                     onValueChange = { personaNote = it },
-                    label = { Text("How should RiseAI talk to you?") },
+                    label = { Text("How should your companion care for & talk to you?") },
                     minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -222,6 +251,8 @@ fun SettingsScreen(
                         onSaveSettings(
                             AppSettings(
                                 userName = userName.trim(),
+                                companionName = companionName.trim().ifBlank { "Aria" },
+                                companionStyle = companionStyle,
                                 modelId = modelId,
                                 voiceName = voiceName,
                                 personaNote = personaNote.trim()
@@ -237,6 +268,66 @@ fun SettingsScreen(
 
                 if (savedBanner) {
                     Text("Preferences saved!", color = CalmTeal, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SurfaceCard),
+            shape = RoundedCornerShape(18.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "What ${companionName.ifBlank { "Aria" }} Remembers About You (${memories.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (memories.isEmpty()) {
+                    Text(
+                        "As you talk, your companion automatically remembers your habits, mood, likes, and important details here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                } else {
+                    memories.forEach { mem ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = SurfaceElevated),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = mem.category.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CalmTeal
+                                    )
+                                    Text(
+                                        text = mem.fact,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Color.White
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteMemory(mem.id) }) {
+                                    Icon(
+                                        Icons.Default.Delete,
+                                        contentDescription = "Forget",
+                                        tint = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

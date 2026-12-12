@@ -86,6 +86,8 @@ fun HomeScreen(
     readinessIssues: List<ReadinessIssue>,
     nextAlarmSummary: String?,
     nightReflection: NightReflection?,
+    companionName: String,
+    memoryCount: Int,
     isAccessibilityReady: Boolean,
     isOverlayReady: Boolean,
     onSaveAlarm: (AlarmConfig) -> Unit,
@@ -185,8 +187,9 @@ fun HomeScreen(
                 }
             }
 
-            // Hands-Free Phone Control Card
+            // Caring Companion + Phone Control Hero Card
             item {
+                val activeName = companionName.ifBlank { "Aria" }
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF0E2C36)),
                     shape = RoundedCornerShape(20.dp)
@@ -207,13 +210,13 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "Hands-Free Phone Control",
+                                    text = "Talk with $activeName",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "Say \"Open YouTube\", \"Open WhatsApp & search...\", or \"Turn on flashlight\".",
+                                    text = "Chat naturally like a caring friend while she remembers your day & runs your phone commands.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -222,9 +225,9 @@ fun HomeScreen(
 
                         val statusText = when {
                             isAccessibilityReady && isOverlayReady ->
-                                "Full screen control & floating pill active"
+                                "Phone control active • $memoryCount personal memories saved"
                             isAccessibilityReady ->
-                                "Screen control active (enable Overlay for floating pill)"
+                                "Screen control active (enable Overlay for floating pill) • $memoryCount memories"
                             else ->
                                 "App launcher ready • Enable Accessibility above to tap/scroll inside apps"
                         }
@@ -243,7 +246,7 @@ fun HomeScreen(
                             Icon(Icons.Default.PhoneAndroid, contentDescription = null, tint = MidnightBg)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                "Start Voice Phone Control",
+                                "Talk & Control Phone Now",
                                 color = MidnightBg,
                                 fontWeight = FontWeight.Bold
                             )

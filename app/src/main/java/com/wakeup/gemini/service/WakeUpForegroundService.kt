@@ -144,21 +144,22 @@ class WakeUpForegroundService : Service() {
         val defaultWakeDate = app.repository.resolveUpcomingWakeDateIso(7, 0)
         WakeUpSessionState.resetForNewSession(label, initialPhase, defaultWakeDate)
 
+        val companionName = app.repository.settings.value.companionName.ifBlank { "Aria" }
         val notification = when (currentMode) {
             SessionMode.NIGHT_CHECKIN -> buildNotification(
-                title = "RiseAI — Bedtime Talk",
+                title = "$companionName — Bedtime Talk",
                 body = "Set tomorrow's alarm & share your plan before sleep"
             )
             SessionMode.PHONE_ASSISTANT -> buildNotification(
-                title = "RiseAI — Hands-Free Phone Control",
-                body = "Listening for app & phone commands"
+                title = "$companionName — Caring Companion",
+                body = "Listening — talk naturally or give any phone command"
             )
             SessionMode.MORNING_PRACTICE -> buildNotification(
-                title = "RiseAI Morning Practice",
+                title = "$companionName Morning Practice",
                 body = "Say \"Yeah, I have woken up\" to start planning your day"
             )
             SessionMode.MORNING_WAKEUP -> buildNotification(
-                title = "RiseAI — Time to Wake Up!",
+                title = "$companionName — Time to Wake Up!",
                 body = "Say \"Yeah, I have woken up\" to start planning your day"
             )
         }
@@ -175,7 +176,7 @@ class WakeUpForegroundService : Service() {
 
         launchWakeUpActivity()
         if (currentMode == SessionMode.PHONE_ASSISTANT) {
-            floatingOverlay.show()
+            floatingOverlay.show(companionName)
         }
 
         if (currentMode == SessionMode.MORNING_WAKEUP || currentMode == SessionMode.MORNING_PRACTICE) {
@@ -216,9 +217,16 @@ class WakeUpForegroundService : Service() {
 
         val nowText = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
         val todayIso = LocalDate.now().toString()
-        val isMorning = currentMode == SessionMode.MORNING_WAKEUP || currentMode == SessionMode.MORNING_PRACTICE
-        val promisedItems = if (isMorning) app.repository.getPlansForDate(todayIso) else emptyList()
-        val reflection = if (isMorning) app.repository.nightReflection.value else null
+        val promisedItems = if (currentMode != SessionMode.NIGHT_CHECKIN) {
+            app.repository.getPlansForDate(todayIso)
+        } else {
+            emptyList()
+        }
+        val reflection = if (currentMode != SessionMode.NIGHT_CHECKIN) {
+            app.repository.nightReflection.value
+        } else {
+            null
+        }
 
         geminiClient.connect(
             apiKey = apiKey,
@@ -229,6 +237,7 @@ class WakeUpForegroundService : Service() {
             currentTimeDisplay = nowText,
             promisedItemsForToday = promisedItems,
             nightReflection = reflection,
+            memories = app.repository.memories.value,
             accessibilityReady = PhoneControlAccessibilityService.isAccessibilityEnabled(this)
         )
     }
@@ -332,13 +341,14 @@ class WakeUpForegroundService : Service() {
                     }
 
                     SessionMode.PHONE_ASSISTANT -> {
+                        val companionName = app.repository.settings.value.companionName.ifBlank { "Aria" }
                         WakeUpSessionState.appendTranscript(
                             Speaker.SYSTEM,
-                            "Phone Control ready — ask me to open any app or do something on your phone!"
+                            "$companionName is listening — chat naturally or ask to open apps & control your phone."
                         )
                         audioEngine.start { pcmChunk -> geminiClient.sendAudioChunk(pcmChunk) }
                         geminiClient.sendRealtimeText(
-                            "The user just opened Hands-Free Phone Control at $nowText. Greet them briefly and ask what app they want to open or what task they want you to handle on their phone."
+                            "The user just started a live voice conversation with you at $nowText. Greet them warmly like a caring close friend—ask how they're feeling right now and let them know you're right here to chat or handle anything on their phone."
                         )
                     }
 
@@ -391,10 +401,28 @@ class WakeUpForegroundService : Service() {
                 "save_daily_plan_item" -> handleSaveDailyPlanItem(args)
                 "finish_morning_checkin" -> handleFinishMorningCheckIn(args)
 
+                // --- Memory Tool ---
+                "remember_about_user" -> {
+                    val fact = args["fact"]?.jsonPrimitive?.content ?: ""
+                    val category = args["category"]?.jsonPrimitive?.content ?: "general"
+                    if (fact.isNotBlank()) {
+                        app.repository.rememberFact(fact = fact, category = category)
+                        WakeUpSessionState.appendTranscript(
+                            Speaker.SYSTEM,
+                            "Remembered: $fact"
+                        )
+                    }
+                    buildJsonObject {
+                        put("status", "remembered")
+                        put("fact", fact)
+                    }
+                }
+
                 // --- App Launcher & Phone Control Tools ---
                 "open_app" -> {
                     val appName = args["app_name"]?.jsonPrimitive?.content ?: ""
-                    serviceScope.launch { floatingOverlay.show() }
+                    val cName = app.repository.settings.value.companionName.ifBlank { "Aria" }
+                    serviceScope.launch { floatingOverlay.show(cName) }
                     val res = phoneExecutor.openAppByName(appName)
                     WakeUpSessionState.appendTranscript(Speaker.SYSTEM, "Action: Open app \"$appName\"")
                     Thread.sleep(900L)
@@ -412,7 +440,8 @@ class WakeUpForegroundService : Service() {
 
                 "open_url_or_search" -> {
                     val q = args["query_or_url"]?.jsonPrimitive?.content ?: ""
-                    serviceScope.launch { floatingOverlay.show() }
+                    val cName = app.repository.settings.value.companionName.ifBlank { "Aria" }
+                    serviceScope.launch { floatingOverlay.show(cName) }
                     val res = phoneExecutor.openUrlOrSearch(q)
                     WakeUpSessionState.appendTranscript(Speaker.SYSTEM, "Action: Search/Open \"$q\"")
                     Thread.sleep(900L)
@@ -421,7 +450,8 @@ class WakeUpForegroundService : Service() {
 
                 "dial_number" -> {
                     val num = args["phone_number"]?.jsonPrimitive?.content ?: ""
-                    serviceScope.launch { floatingOverlay.show() }
+                    val cName = app.repository.settings.value.companionName.ifBlank { "Aria" }
+                    serviceScope.launch { floatingOverlay.show(cName) }
                     WakeUpSessionState.appendTranscript(Speaker.SYSTEM, "Action: Dial $num")
                     phoneExecutor.dialPhoneNumber(num)
                 }

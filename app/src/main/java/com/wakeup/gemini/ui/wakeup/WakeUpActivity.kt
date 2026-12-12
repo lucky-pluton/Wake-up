@@ -177,6 +177,8 @@ private fun WakeUpScreen(
     val errorMsg by WakeUpSessionState.errorMessage.collectAsState()
     val transcripts by WakeUpSessionState.transcripts.collectAsState()
     val plans by app.repository.dailyPlans.collectAsState()
+    val settings by app.repository.settings.collectAsState()
+    val companionName = settings.companionName.ifBlank { "Aria" }
 
     val isNightMode = phase == WakePhase.NIGHT_TALKING || phase == WakePhase.NIGHT_COMPLETED
     val isAssistantMode = phase == WakePhase.ASSISTANT_ACTIVE
@@ -262,12 +264,12 @@ private fun WakeUpScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = when (phase) {
-                        WakePhase.NIGHT_TALKING -> "BEDTIME CHECK-IN • SET TOMORROW'S ALARM"
+                        WakePhase.NIGHT_TALKING -> "$companionName • BEDTIME CHECK-IN"
                         WakePhase.NIGHT_COMPLETED -> "GOODNIGHT • READY FOR SLEEP"
-                        WakePhase.ASSISTANT_ACTIVE -> "HANDS-FREE PHONE CONTROL"
+                        WakePhase.ASSISTANT_ACTIVE -> "$companionName • COMPANION & PHONE CONTROL"
                         WakePhase.RINGING_AND_CALLING ->
                             if (escalationCount > 0) "WAKE UP! (Nudge #$escalationCount)" else "WAKE UP ALARM • $alarmLabel"
-                        WakePhase.PLANNING_DAY -> "MORNING COMPANION • PLANNING YOUR DAY"
+                        WakePhase.PLANNING_DAY -> "$companionName • PLANNING YOUR DAY"
                         WakePhase.COMPLETED -> "READY FOR THE DAY"
                         WakePhase.OFFLINE_FALLBACK -> "OFFLINE ALARM FALLBACK"
                         WakePhase.IDLE -> "SESSION ENDED"
@@ -361,7 +363,7 @@ private fun WakeUpScreen(
                     WakePhase.NIGHT_COMPLETED ->
                         errorMsg ?: "Alarm armed! Sleep well — RiseAI will remind you tomorrow."
                     WakePhase.ASSISTANT_ACTIVE ->
-                        "Say \"Open YouTube\", \"Open WhatsApp & search...\", or \"Turn on flashlight\""
+                        "Chat naturally with $companionName or ask her to open apps & handle tasks"
                     WakePhase.RINGING_AND_CALLING ->
                         "Speak clearly: \"Yeah, I have woken up!\""
                     WakePhase.PLANNING_DAY ->
@@ -463,7 +465,7 @@ private fun WakeUpScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(transcripts, key = { it.id }) { msg ->
-                            TranscriptBubble(msg.speaker, msg.text, isNightMode)
+                            TranscriptBubble(msg.speaker, msg.text, isNightMode, companionName)
                         }
                     }
                 }
@@ -612,7 +614,12 @@ private fun WakeUpScreen(
 }
 
 @Composable
-private fun TranscriptBubble(speaker: Speaker, text: String, isNightMode: Boolean) {
+private fun TranscriptBubble(
+    speaker: Speaker,
+    text: String,
+    isNightMode: Boolean,
+    companionName: String
+) {
     val isUser = speaker == Speaker.USER
     val isSystem = speaker == Speaker.SYSTEM
     val aiLabelColor = if (isNightMode) NightLavender else SunriseAmber
@@ -627,7 +634,7 @@ private fun TranscriptBubble(speaker: Speaker, text: String, isNightMode: Boolea
     ) {
         if (!isSystem) {
             Text(
-                text = if (isUser) "You" else "RiseAI (Gemini)",
+                text = if (isUser) "You" else companionName,
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isUser) CalmTeal else aiLabelColor
             )
