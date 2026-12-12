@@ -1,0 +1,3 @@
+-keep class com.wakeup.gemini.** { *; }
+-keepattributes Signature
+-keepattributes *Annotation*
